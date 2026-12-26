@@ -16,7 +16,7 @@ jobs:
       - name: Unzip SDK source
         run: unzip -o hydralink-android-sdk-source.zip
 
-      - name: Create settings.gradle.kts
+      - name: Create root Gradle files
         run: |
           cat << 'EOF' > settings.gradle.kts
           pluginManagement {
@@ -35,6 +35,18 @@ jobs:
           }
           rootProject.name = "HydraLinkSDK"
           include(":sdk:android")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.library") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          android.enableJetifier=true
           EOF
 
       - name: Set up JDK 17
