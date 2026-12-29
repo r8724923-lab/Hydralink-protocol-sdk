@@ -11,6 +11,68 @@ export interface HydraLinkConfig {
   appPackageId?: string;
 }
 
+export class HydraLinkSessionClient {
+  private readonly relayUrl: string;
+  private sessionToken: string | undefined;
+
+  constructor(relayUrl: string) {
+    const parsed = new URL(relayUrl);
+    if (parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname))) {
+      throw new Error("Server URL must use HTTPS.");
+    }
+    this.relayUrl = parsed.toString().replace(/\/+$/, "");
+  }
+
+  public async login(organizationKey: string, passcode: string, trustDevice: boolean): Promise<void> {
+    const response = await fetch(`${this.relayUrl}/api/portal/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        organization_key: organizationKey,
+        passcode,
+        trust_device: trustDevice
+      })
+    });
+    if (!response.ok) throw new Error(`Sign-in failed with status ${response.status}`);
+    const result: unknown = await response.json();
+    if (!result || typeof result !== "object" || !("session_token" in result) ||
+      typeof result.session_token !== "string" || !result.session_token) {
+      throw new Error("Sign-in response did not contain a session token.");
+    }
+    this.sessionToken = result.session_token;
+  }
+
+  public async sendHeartbeat(activeTransportCount: number): Promise<void> {
+    if (!this.sessionToken) throw new Error("No active session.");
+    const response = await fetch(`${this.relayUrl}/v1/bond/heartbeat`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.sessionToken}`
+      },
+      body: JSON.stringify({
+        session_token: this.sessionToken,
+        active_transport_count: activeTransportCount
+      })
+    });
+    if (!response.ok) throw new Error(`Heartbeat failed with status ${response.status}`);
+  }
+
+  public async signOutOtherDevices(): Promise<void> {
+    if (!this.sessionToken) throw new Error("No active session.");
+    const response = await fetch(`${this.relayUrl}/api/portal/logout-others`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.sessionToken}` }
+    });
+    if (!response.ok) throw new Error(`Sign-out request failed with status ${response.status}`);
+  }
+
+  public signOut(): void {
+    this.sessionToken = undefined;
+  }
+}
+
 export class HydraLinkUndergroundSDK {
   private readonly apiKey: string;
   private readonly hmacSecret: string;
@@ -25,7 +87,9 @@ export class HydraLinkUndergroundSDK {
   }
 
   private async sha256Hex(data: Uint8Array): Promise<string> {
-    const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+    const bytes = new Uint8Array(data.byteLength);
+    bytes.set(data);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");

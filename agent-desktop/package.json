@@ -1,0 +1,40 @@
+{
+  "name": "hydralink-agent-desktop",
+  "version": "4.2.0",
+  "private": true,
+  "description": "Transparent, session-authenticated HydraLink desktop connection agent",
+  "main": "dist/agent-desktop/src/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.cjs",
+    "dist:win": "electron-builder --win portable",
+    "dist:mac": "electron-builder --mac dmg"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "electron": "^45.8.2",
+    "electron-builder": "^27.0.0-alpha.18",
+    "typescript": "^5.8.2"
+  },
+  "overrides": {
+    "tar": "^8.2.3"
+  },
+  "build": {
+    "appId": "io.hydralink.agent.desktop",
+    "productName": "HydraLink Agent",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "artifactName": "hydralink-agent-win.exe"
+    },
+    "mac": {
+      "target": "dmg",
+      "artifactName": "hydralink-agent-mac.dmg"
+    }
+  }
+}

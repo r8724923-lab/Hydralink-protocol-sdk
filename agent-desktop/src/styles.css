@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light;
+  font: 16px system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f4f7fb;
+  color: #17283e;
+}
+
+main {
+  max-width: 460px;
+  margin: 32px auto;
+  padding: 28px;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #17283e18;
+}
+
+h1, h2 {
+  margin-top: 0;
+}
+
+label {
+  display: block;
+  margin: 18px 0;
+  font-weight: 600;
+}
+
+input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 11px;
+}
+
+label.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+button {
+  padding: 10px 14px;
+  margin: 4px 4px 4px 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+#login-status, #bridge-status {
+  min-height: 1.4em;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+}

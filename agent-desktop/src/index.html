@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HydraLink Agent</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main>
+      <h1>HydraLink Agent</h1>
+      <section id="login-panel">
+        <p>Sign in once. Credentials and session tokens are kept in memory only.</p>
+        <form id="login-form">
+          <label>Server URL<input id="server-url" type="url" placeholder="https://portal.example.com" required></label>
+          <label>Organization Key<input id="organization-key" autocomplete="organization" required></label>
+          <label>Passcode<input id="passcode" type="password" autocomplete="current-password" required></label>
+          <label class="check"><input id="trust-device" type="checkbox"> Trust This Device</label>
+          <button type="submit">Sign In</button>
+        </form>
+        <p id="login-status" role="status" aria-live="polite"></p>
+      </section>
+      <section id="session-panel" hidden>
+        <h2>Connection</h2>
+        <p>Active network interfaces (details are displayed locally only):</p>
+        <ul id="interfaces"></ul>
+        <p id="bridge-status" role="status" aria-live="polite">Bridge is stopped.</p>
+        <div class="actions">
+          <button id="start" type="button">Start Multi-Path Bridge</button>
+          <button id="stop" type="button" disabled>Stop &amp; Sign Out</button>
+        </div>
+        <button id="sign-out-others" type="button">Sign Out Other Devices</button>
+      </section>
+    </main>
+    <script src="renderer.js"></script>
+  </body>
+</html>
