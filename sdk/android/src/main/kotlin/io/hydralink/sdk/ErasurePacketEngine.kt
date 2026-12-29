@@ -108,7 +108,7 @@ class ErasurePacketEngine {
         hmacSecret: String,
         idempotencyKey: String,
         payloadJson: String,
-        pipes: List<HydraLinkUndergroundSDK.BondedPipe>,
+        pipes: List<SocketPipe>,
     ): ErasureDispatchResult = coroutineScope {
         val startedNs = System.nanoTime()
         val dataShardCount = pipes.size.coerceIn(1, 15)
@@ -122,7 +122,7 @@ class ErasurePacketEngine {
             async(Dispatchers.IO) {
                 val res = sendSingleShard(
                     client = pipe.client,
-                    ifaceName = pipe.ifaceId,
+                    ifaceName = pipe.id,
                     endpointUrl = endpointUrl,
                     apiKey = apiKey,
                     hmacSecret = hmacSecret,
