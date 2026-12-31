@@ -6,7 +6,9 @@
     <application
         android:allowBackup="false"
         android:label="HydraLink Agent"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:theme="@style/AgentTheme"
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true">

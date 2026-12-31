@@ -19,7 +19,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -35,4 +38,5 @@ android {
 
 dependencies {
     implementation(project(":sdk:android"))
+    implementation("androidx.webkit:webkit:1.14.0")
 }
