@@ -1,0 +1,21 @@
+name: hydralink_flutter
+description: Flutter plugin for the HydraLink Underground SDK.
+version: 2.4.0
+homepage: https://github.com/r8724923-lab/Hydralink-protocol-sdk
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.10.0"
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.hydralink.flutter
+        pluginClass: HydraLinkFlutterPlugin
+      ios:
+        pluginClass: HydraLinkFlutterPlugin

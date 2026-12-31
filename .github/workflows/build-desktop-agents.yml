@@ -33,16 +33,21 @@ jobs:
       - name: Build Windows executable
         working-directory: agent-desktop
         run: npm run dist:win
+      - name: Package Windows SDK
+        shell: pwsh
+        run: Compress-Archive -Path sdk/windows-js/* -DestinationPath hydralink-windows-sdk.zip
       - name: Attach Windows executable to release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name || inputs.tag_name }}
-          files: agent-desktop/release/hydralink-agent-win.exe
+          files: |
+            agent-desktop/release/hydralink-agent-win.exe
+            hydralink-windows-sdk.zip
           fail_on_unmatched_files: true
 
   macos:
     if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v4.2.0'
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,4 +69,46 @@ jobs:
         with:
           tag_name: ${{ github.event.release.tag_name || inputs.tag_name }}
           files: agent-desktop/release/hydralink-agent-mac.dmg
+          fail_on_unmatched_files: true
+
+  apple-sdk:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v4.2.0'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Swift package
+        run: swift build -c release
+      - name: Build iOS and macOS frameworks
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -scheme HydraLinkUndergroundSDK \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/ios-device \
+            -configuration Release \
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+          xcodebuild \
+            -scheme HydraLinkUndergroundSDK \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/ios-simulator \
+            -configuration Release \
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+          xcodebuild \
+            -scheme HydraLinkUndergroundSDK \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath .build/macos \
+            -configuration Release \
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+          xcodebuild -create-xcframework \
+            -framework .build/ios-device/Build/Products/Release-iphoneos/HydraLinkUndergroundSDK.framework \
+            -framework .build/ios-simulator/Build/Products/Release-iphonesimulator/HydraLinkUndergroundSDK.framework \
+            -framework .build/macos/Build/Products/Release/HydraLinkUndergroundSDK.framework \
+            -output HydraLinkUndergroundSDK.xcframework
+      - name: Package Apple SDK
+        run: ditto -c -k --sequesterRsrc --keepParent HydraLinkUndergroundSDK.xcframework hydralink-ios-mac-sdk.xcframework.zip
+      - name: Attach Apple SDK to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag_name }}
+          files: hydralink-ios-mac-sdk.xcframework.zip
           fail_on_unmatched_files: true
