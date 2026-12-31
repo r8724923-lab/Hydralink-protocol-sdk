@@ -1,12 +1,23 @@
 name: Build Android AAR
 
 on:
+  release:
+    types: [published]
   push:
     branches: [ "main", "master" ]
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Existing GitHub Release tag to attach the AAR to
+        required: true
+        default: v4.2.0
+
+permissions:
+  contents: write
 
 jobs:
   build:
+    if: github.event_name != 'release' || github.event.release.tag_name == 'v4.2.0'
     runs-on: ubuntu-latest
 
     steps:
@@ -68,3 +79,10 @@ jobs:
         with:
           name: hydralink-sdk-aar
           path: "sdk/android/build/outputs/aar/*-release.aar"
+      - name: Attach AAR to release
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag_name }}
+          files: sdk/android/build/outputs/aar/hydralink-sdk-release.aar
+          fail_on_unmatched_files: true

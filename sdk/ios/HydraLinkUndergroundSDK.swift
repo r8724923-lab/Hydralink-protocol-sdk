@@ -1,5 +1,8 @@
 import Foundation
 import CryptoKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum TrafficClass: String {
     case realtimeVoiceVideo = "REALTIME_VOICE_VIDEO"
@@ -22,7 +25,12 @@ public final class HydraLinkUndergroundSDK {
         self.relayUrl = relayUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.appPackageId = Bundle.main.bundleIdentifier ?? "io.hydralink.ios.client"
 
-        let rawId = "\(UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString):\(self.appPackageId)"
+        #if canImport(UIKit)
+        let deviceId = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
+        #else
+        let deviceId = UUID().uuidString
+        #endif
+        let rawId = "\(deviceId):\(self.appPackageId)"
         let digest = SHA256.hash(data: Data(rawId.utf8))
         self.deviceFingerprint = String(digest.map { String(format: "%02x", $0) }.joined().prefix(24))
 
@@ -39,7 +47,14 @@ public final class HydraLinkUndergroundSDK {
         trafficClass: TrafficClass = .criticalTransaction,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
-        guard let url = URL(string: "\(relayUrl)/v1/bond/ingest") else { return }
+        guard let url = URL(string: "\(relayUrl)/v1/bond/ingest") else {
+            completion(.failure(NSError(
+                domain: "HydraLinkUndergroundSDK",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "The relay URL is invalid."]
+            )))
+            return
+        }
         let txUuid = "HL-\(UUID().uuidString)"
         let idempotencyKey = "IDEMP-\(txUuid)"
         let rawBytes = Data(payload.utf8)
