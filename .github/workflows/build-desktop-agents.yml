@@ -97,9 +97,9 @@ jobs:
             -configuration Release \
             build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES OTHER_SWIFT_FLAGS="-no-verify-emitted-module-interface"
           xcodebuild -create-xcframework \
-            -framework .build/ios-device/Build/Products/Release-iphoneos/HydraLinkUndergroundSDK.framework \
-            -framework .build/ios-simulator/Build/Products/Release-iphonesimulator/HydraLinkUndergroundSDK.framework \
-            -framework .build/macos/Build/Products/Release/HydraLinkUndergroundSDK.framework \
+            -framework .build/ios-device/Build/Products/Release-iphoneos/PackageFrameworks/HydraLinkUndergroundSDK.framework \
+            -framework .build/ios-simulator/Build/Products/Release-iphonesimulator/PackageFrameworks/HydraLinkUndergroundSDK.framework \
+            -framework .build/macos/Build/Products/Release/PackageFrameworks/HydraLinkUndergroundSDK.framework \
             -output HydraLinkUndergroundSDK.xcframework
       - name: Package Apple SDK
         run: ditto -c -k --sequesterRsrc --keepParent HydraLinkUndergroundSDK.xcframework hydralink-ios-mac-sdk.xcframework.zip
