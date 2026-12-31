@@ -15,7 +15,6 @@ permissions:
 
 jobs:
   windows:
-    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v4.2.0'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,8 +45,7 @@ jobs:
           fail_on_unmatched_files: true
 
   macos:
-    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v4.2.0'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,8 +70,7 @@ jobs:
           fail_on_unmatched_files: true
 
   apple-sdk:
-    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name == 'v4.2.0'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Build Swift package
