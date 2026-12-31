@@ -83,19 +83,19 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath .build/ios-device \
             -configuration Release \
-            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES OTHER_SWIFT_FLAGS="-no-verify-emitted-module-interface"
           xcodebuild \
             -scheme HydraLinkUndergroundSDK \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath .build/ios-simulator \
             -configuration Release \
-            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES OTHER_SWIFT_FLAGS="-no-verify-emitted-module-interface"
           xcodebuild \
             -scheme HydraLinkUndergroundSDK \
             -destination 'generic/platform=macOS' \
             -derivedDataPath .build/macos \
             -configuration Release \
-            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES
+            build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" BUILD_LIBRARY_FOR_DISTRIBUTION=YES OTHER_SWIFT_FLAGS="-no-verify-emitted-module-interface"
           xcodebuild -create-xcframework \
             -framework .build/ios-device/Build/Products/Release-iphoneos/HydraLinkUndergroundSDK.framework \
             -framework .build/ios-simulator/Build/Products/Release-iphonesimulator/HydraLinkUndergroundSDK.framework \
