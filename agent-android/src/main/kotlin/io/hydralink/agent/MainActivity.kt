@@ -20,7 +20,6 @@ import android.view.ViewGroup
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.JavascriptInterface
@@ -44,6 +43,7 @@ class MainActivity : Activity() {
     private var retryRunnable: Runnable? = null
     private var telemetryRunnable: Runnable? = null
     private var portalLoadFailed = false
+    private var nativeBridgeInstalled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,9 +81,8 @@ class MainActivity : Activity() {
                     request: WebResourceRequest
                 ): Boolean {
                     if (!request.isForMainFrame) return false
-                    if (isTrustedOrigin(request.url)) return false
-                    showOfflineScreen("Navigation outside the HydraLink portal is blocked.")
-                    return true
+                    updateNativeBridge(request.url)
+                    return !isWebUrl(request.url)
                 }
 
                 override fun onReceivedError(
@@ -91,23 +90,12 @@ class MainActivity : Activity() {
                     request: WebResourceRequest,
                     error: WebResourceError
                 ) {
-                    if (request.isForMainFrame) {
+                    if (request.isForMainFrame && !hasValidatedNetwork()) {
                         portalLoadFailed = true
                         showOfflineScreen()
                         if (isTransientConnectionError(error)) {
                             scheduleConnectionRetry(view)
                         }
-                    }
-                }
-
-                override fun onReceivedHttpError(
-                    view: WebView,
-                    request: WebResourceRequest,
-                    errorResponse: WebResourceResponse
-                ) {
-                    if (request.isForMainFrame && errorResponse.statusCode >= 400) {
-                        portalLoadFailed = true
-                        showOfflineScreen("The HydraLink portal could not be loaded.")
                     }
                 }
 
@@ -117,12 +105,18 @@ class MainActivity : Activity() {
                     error: android.net.http.SslError
                 ) {
                     handler.cancel()
-                    portalLoadFailed = true
-                    showOfflineScreen("A secure connection to the portal could not be established.")
+                }
+
+                override fun onPageStarted(
+                    view: WebView,
+                    url: String,
+                    favicon: android.graphics.Bitmap?
+                ) {
+                    updateNativeBridge(Uri.parse(url))
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (isTrustedOrigin(Uri.parse(url)) && !portalLoadFailed) {
+                    if (isNativeBridgeOrigin(Uri.parse(url)) && !portalLoadFailed) {
                         retryRunnable?.let(mainHandler::removeCallbacks)
                         telemetryRunnable?.let(mainHandler::removeCallbacks)
                         retryRunnable = null
@@ -136,6 +130,18 @@ class MainActivity : Activity() {
 
     private fun installNativeBridge() {
         webView.addJavascriptInterface(HydraLinkNativeBridge(), NATIVE_BRIDGE_NAME)
+        nativeBridgeInstalled = true
+    }
+
+    private fun updateNativeBridge(uri: Uri) {
+        if (isNativeBridgeOrigin(uri) == nativeBridgeInstalled) return
+        if (isNativeBridgeOrigin(uri)) {
+            webView.addJavascriptInterface(HydraLinkNativeBridge(), NATIVE_BRIDGE_NAME)
+            nativeBridgeInstalled = true
+        } else {
+            webView.removeJavascriptInterface(NATIVE_BRIDGE_NAME)
+            nativeBridgeInstalled = false
+        }
     }
 
     inner class HydraLinkNativeBridge {
@@ -496,6 +502,7 @@ class MainActivity : Activity() {
 
     private fun isTransientConnectionError(error: WebResourceError): Boolean =
         error.errorCode == WebViewClient.ERROR_CONNECT ||
+            error.errorCode == WebViewClient.ERROR_HOST_LOOKUP ||
             error.errorCode == WebViewClient.ERROR_TIMEOUT ||
             error.description.toString().contains("ERR_CONNECTION_ABORTED")
 
@@ -575,12 +582,15 @@ class MainActivity : Activity() {
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun isTrustedOrigin(uri: Uri): Boolean =
-        uri.scheme == "https" &&
-            (uri.host.equals(PORTAL_HOST, ignoreCase = true) ||
-                uri.host?.endsWith(".vercel.app", ignoreCase = true) == true) &&
+    private fun isNativeBridgeOrigin(uri: Uri): Boolean =
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(PORTAL_HOST, ignoreCase = true) &&
             (uri.port == -1 || uri.port == 443) &&
             uri.userInfo == null
+
+    private fun isWebUrl(uri: Uri): Boolean =
+        uri.scheme.equals("http", ignoreCase = true) ||
+            uri.scheme.equals("https", ignoreCase = true)
 
     @Deprecated("Use the WebView history when available.")
     override fun onBackPressed() {
