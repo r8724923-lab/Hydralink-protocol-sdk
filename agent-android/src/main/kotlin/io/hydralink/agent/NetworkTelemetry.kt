@@ -56,8 +56,16 @@ internal object NetworkTelemetry {
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "WIFI"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ->
                 "CELLULAR"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ->
+                "ETHERNET"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "VPN"
+            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true ->
+                "OTHER"
             else -> "NONE"
         }
+        val internetValidated = capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
+        ) == true
         val carriers = activeCarriers(context)
 
         return JSONObject()
@@ -65,6 +73,9 @@ internal object NetworkTelemetry {
             .put("txMbps", txMbps)
             .put("combinedMbps", rxMbps + txMbps)
             .put("activeTransport", activeTransport)
+            .put("connectionType", if (activeTransport == "NONE") "OFFLINE" else activeTransport)
+            .put("isOnline", internetValidated)
+            .put("internetValidated", internetValidated)
             .put("sim1Carrier", carriers.first ?: JSONObject.NULL)
             .put("sim2Carrier", carriers.second ?: JSONObject.NULL)
             .put("downstreamBandwidthKbps", capabilities?.linkDownstreamBandwidthKbps ?: 0)
@@ -135,7 +146,7 @@ internal object NetworkTelemetry {
             ((currentBytes - previousBytes) * 8.0) / elapsedSeconds / 1_000_000.0
         }
 
-    private fun activeCarriers(context: Context): Pair<String?, String?> {
+    fun activeCarriers(context: Context): Pair<String?, String?> {
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -148,7 +159,14 @@ internal object NetworkTelemetry {
             subscriptions.forEach { subscription ->
                 val slot = subscription.simSlotIndex
                 if (slot in carriers.indices && carriers[slot] == null) {
-                    carriers[slot] = subscription.carrierName?.toString()
+                    val telephonyManager = context.getSystemService(
+                        android.telephony.TelephonyManager::class.java
+                    ).createForSubscriptionId(subscription.subscriptionId)
+                    carriers[slot] = telephonyManager.simOperatorName
+                        ?.takeIf(String::isNotBlank)
+                        ?: subscription.carrierName?.toString()
+                            ?.takeIf(String::isNotBlank)
+                        ?: subscription.displayName?.toString()
                         ?.takeIf(String::isNotBlank)
                 }
             }

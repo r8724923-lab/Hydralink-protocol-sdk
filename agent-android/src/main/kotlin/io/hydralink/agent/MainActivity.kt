@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.telephony.SubscriptionManager
-import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.SslErrorHandler
@@ -36,13 +35,13 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val pendingSimStatusReplies = mutableListOf<PendingReply>()
-    private val pendingTelemetryReplies = mutableListOf<PendingReply>()
     private val pendingGuardReplies = mutableListOf<PendingReply>()
     private var requestingSimPermission = false
     private var requestingNotificationPermission = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var connectionRetryCount = 0
     private var retryRunnable: Runnable? = null
+    private var telemetryRunnable: Runnable? = null
     private var portalLoadFailed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -123,9 +122,11 @@ class MainActivity : Activity() {
                 override fun onPageFinished(view: WebView, url: String) {
                     if (isTrustedOrigin(Uri.parse(url)) && !portalLoadFailed) {
                         retryRunnable?.let(mainHandler::removeCallbacks)
+                        telemetryRunnable?.let(mainHandler::removeCallbacks)
                         retryRunnable = null
                         connectionRetryCount = 0
                         installNativeApi(view)
+                        startTelemetryUpdates(view)
                         showPortal()
                     }
                 }
@@ -171,7 +172,7 @@ class MainActivity : Activity() {
                 "isBackgroundGuardRunning" -> reply(
                     replyProxy,
                     JSONObject().put("type", "backgroundGuard")
-                        .put("running", HydraLinkGuardService.isRunning),
+                        .put("running", HydraLinkGuardService.isEnabled(this)),
                     requestId
                 )
                 "getNetworkAndSimStatus" -> getNetworkAndSimStatus(replyProxy, requestId)
@@ -227,6 +228,8 @@ class MainActivity : Activity() {
                 openSimSettings: { value: () => call("openSimSettings") },
                 __hydralinkApiInstalled: { value: true }
               });
+              window.HydraLinkAgent = bridge;
+              window.AndroidBridge = bridge;
             })();
             """.trimIndent(),
             null
@@ -304,14 +307,7 @@ class MainActivity : Activity() {
     }
 
     private fun getLiveTelemetry(replyProxy: JavaScriptReplyProxy, requestId: String?) {
-        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            replyWithTelemetry(replyProxy, requestId)
-            return
-        }
-        pendingTelemetryReplies += PendingReply(replyProxy, requestId)
-        requestPhoneStatePermission()
+        replyWithTelemetry(replyProxy, requestId)
     }
 
     private fun startTelemetryPush(
@@ -320,7 +316,7 @@ class MainActivity : Activity() {
         authToken: String,
         requestId: String?
     ) {
-        if (!HydraLinkGuardService.isRunning) {
+        if (!HydraLinkGuardService.isEnabled(this)) {
             replyError(replyProxy, "Start the network guard before enabling telemetry push.", requestId)
             return
         }
@@ -354,8 +350,10 @@ class MainActivity : Activity() {
     }
 
     private fun replyWithTelemetry(replyProxy: JavaScriptReplyProxy, requestId: String?) {
-        val telemetryJson = NetworkTelemetry.snapshot(this, HydraLinkGuardService.isRunning)
-            .toString()
+        val telemetryJson = NetworkTelemetry.snapshot(
+            this,
+            HydraLinkGuardService.isEnabled(this)
+        ).toString()
         reply(
             replyProxy,
             JSONObject()
@@ -372,43 +370,43 @@ class MainActivity : Activity() {
             capabilities == null -> "OFFLINE"
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "OTHER"
             else -> "OFFLINE"
         }
         val internetValidated = capabilities?.hasCapability(
             NetworkCapabilities.NET_CAPABILITY_VALIDATED
         ) == true
-        val carriers = JSONObject().put("sim1", JSONObject.NULL).put("sim2", JSONObject.NULL)
         val phonePermissionGranted = checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         var primaryMobileDataDropped =
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true &&
                 !internetValidated
         if (phonePermissionGranted) {
-            val subscriptionManager = getSystemService(SubscriptionManager::class.java)
-            subscriptionManager.activeSubscriptionInfoList.orEmpty().forEach { subscription ->
-                val slot = when (subscription.simSlotIndex) {
-                    0 -> "sim1"
-                    1 -> "sim2"
-                    else -> null
-                }
-                if (slot != null && carriers.isNull(slot)) {
-                    val telephonyManager = getSystemService(TelephonyManager::class.java)
-                        .createForSubscriptionId(subscription.subscriptionId)
-                    val carrier = telephonyManager.simOperatorName
-                        ?.takeIf(String::isNotBlank)
-                        ?: subscription.carrierName?.toString()?.takeIf(String::isNotBlank)
-                    if (carrier != null) carriers.put(slot, carrier)
-                }
-            }
+            val activeCarriers = NetworkTelemetry.activeCarriers(this)
+            val carriers = JSONObject()
+                .put("sim1", activeCarriers.first ?: JSONObject.NULL)
+                .put("sim2", activeCarriers.second ?: JSONObject.NULL)
             val defaultDataSubscriptionId = SubscriptionManager.getDefaultDataSubscriptionId()
             if (defaultDataSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
                 connectionType != "WIFI"
             ) {
-                primaryMobileDataDropped = getSystemService(TelephonyManager::class.java)
+                primaryMobileDataDropped = getSystemService(
+                    android.telephony.TelephonyManager::class.java
+                )
                     .createForSubscriptionId(defaultDataSubscriptionId)
-                    .dataState != TelephonyManager.DATA_CONNECTED
+                    .dataState != android.telephony.TelephonyManager.DATA_CONNECTED
             }
+            return JSONObject()
+                .put("type", "networkAndSimStatus")
+                .put("connectionType", connectionType)
+                .put("activeCarriers", carriers)
+                .put("internetValidated", internetValidated)
+                .put("primaryMobileDataDropped", primaryMobileDataDropped)
+                .put("phoneStatePermissionGranted", phonePermissionGranted)
         }
+        val carriers = JSONObject().put("sim1", JSONObject.NULL).put("sim2", JSONObject.NULL)
         return JSONObject()
             .put("type", "networkAndSimStatus")
             .put("connectionType", connectionType)
@@ -416,6 +414,34 @@ class MainActivity : Activity() {
             .put("internetValidated", internetValidated)
             .put("primaryMobileDataDropped", primaryMobileDataDropped)
             .put("phoneStatePermissionGranted", phonePermissionGranted)
+    }
+
+    private fun startTelemetryUpdates(view: WebView) {
+        telemetryRunnable?.let(mainHandler::removeCallbacks)
+        val update = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed || view !== webView || portalLoadFailed) return
+                val telemetry = NetworkTelemetry.snapshot(
+                    this@MainActivity,
+                    HydraLinkGuardService.isEnabled(this@MainActivity)
+                )
+                view.evaluateJavascript(
+                    """
+                    (() => {
+                      const detail = JSON.parse(${JSONObject.quote(telemetry.toString())});
+                      window.dispatchEvent(new CustomEvent("hydralink:telemetry", { detail }));
+                      window.dispatchEvent(new CustomEvent("hydralink:guard-status", {
+                        detail: { active: detail.isGuardRunning }
+                      }));
+                    })();
+                    """.trimIndent(),
+                    null
+                )
+                mainHandler.postDelayed(this, TELEMETRY_UPDATE_INTERVAL_MS)
+            }
+        }
+        telemetryRunnable = update
+        mainHandler.post(update)
     }
 
     private fun openSimSettings(replyProxy: JavaScriptReplyProxy, requestId: String?) {
@@ -451,10 +477,6 @@ class MainActivity : Activity() {
                     reply(it.proxy, status, it.requestId)
                 }
                 pendingSimStatusReplies.clear()
-                pendingTelemetryReplies.toList().forEach {
-                    replyWithTelemetry(it.proxy, it.requestId)
-                }
-                pendingTelemetryReplies.clear()
             }
             REQUEST_NOTIFICATIONS -> {
                 requestingNotificationPermission = false
@@ -593,6 +615,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         retryRunnable?.let(mainHandler::removeCallbacks)
+        telemetryRunnable?.let(mainHandler::removeCallbacks)
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.destroy()
@@ -609,5 +632,6 @@ class MainActivity : Activity() {
         const val NATIVE_BRIDGE_NAME = "HydraLinkNative"
         const val MAX_CONNECTION_RETRIES = 2
         const val CONNECTION_RETRY_DELAY_MS = 1_500L
+        const val TELEMETRY_UPDATE_INTERVAL_MS = 2_000L
     }
 }
