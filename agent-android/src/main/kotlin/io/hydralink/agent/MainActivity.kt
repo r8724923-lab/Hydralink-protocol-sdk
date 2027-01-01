@@ -1,11 +1,18 @@
 package io.hydralink.agent
 
 import android.app.Activity
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.SslErrorHandler
@@ -24,6 +31,10 @@ import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
+    private val pendingSimStatusReplies = mutableListOf<PendingReply>()
+    private val pendingGuardReplies = mutableListOf<PendingReply>()
+    private var requestingSimPermission = false
+    private var requestingNotificationPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,7 +101,10 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (isTrustedOrigin(Uri.parse(url))) showPortal()
+                    if (isTrustedOrigin(Uri.parse(url))) {
+                        installNativeApi(view)
+                        showPortal()
+                    }
                 }
             }
         }
@@ -104,16 +118,280 @@ class MainActivity : Activity() {
             setOf(TRUSTED_ORIGIN)
         ) { _, message: WebMessageCompat, sourceOrigin, isMainFrame, replyProxy ->
             if (!isMainFrame || !isTrustedOrigin(sourceOrigin)) return@addWebMessageListener
-            if (message.data == "getAppVersion") {
-                replyProxy.postMessage(
-                    JSONObject()
-                        .put("type", "appVersion")
-                        .put("version", BuildConfig.VERSION_NAME)
-                        .toString()
+            val data = message.data ?: return@addWebMessageListener
+            val request = if (data.startsWith("{")) {
+                try {
+                    JSONObject(data)
+                } catch (_: org.json.JSONException) {
+                    null
+                }
+            } else {
+                null
+            }
+            val method = request?.optString("method")?.takeIf(String::isNotBlank) ?: data
+            val requestId = request?.optString("requestId")?.takeIf(String::isNotBlank)
+            when (method) {
+                "getAppVersion" -> reply(
+                    replyProxy,
+                    JSONObject().put("type", "appVersion").put("version", BuildConfig.VERSION_NAME),
+                    requestId
                 )
+                "startBackgroundGuard" -> startGuard(replyProxy, requestId)
+                "stopBackgroundGuard" -> stopGuard(replyProxy, requestId)
+                "isBackgroundGuardRunning" -> reply(
+                    replyProxy,
+                    JSONObject().put("type", "backgroundGuard")
+                        .put("running", HydraLinkGuardService.isRunning),
+                    requestId
+                )
+                "getNetworkAndSimStatus" -> getNetworkAndSimStatus(replyProxy, requestId)
+                "openSimSettings" -> openSimSettings(replyProxy, requestId)
+                else -> replyError(replyProxy, "Unknown HydraLink native method.", requestId)
             }
         }
     }
+
+    private fun installNativeApi(view: WebView) {
+        view.evaluateJavascript(
+            """
+            (() => {
+              const bridge = window.HydraLinkNative;
+              if (!bridge || bridge.__hydralinkApiInstalled) return;
+              const pending = new Map();
+              let nextRequestId = 0;
+              bridge.addEventListener("message", event => {
+                let response;
+                try {
+                  response = JSON.parse(event.data);
+                } catch (_) {
+                  return;
+                }
+                const request = pending.get(response.requestId);
+                if (!request) return;
+                pending.delete(response.requestId);
+                if (response.type === "error") request.reject(new Error(response.message));
+                else request.resolve(response);
+              });
+              const call = method => new Promise((resolve, reject) => {
+                const requestId = String(++nextRequestId);
+                pending.set(requestId, { resolve, reject });
+                try {
+                  bridge.postMessage(JSON.stringify({ method, requestId }));
+                } catch (error) {
+                  pending.delete(requestId);
+                  reject(error);
+                }
+              });
+              Object.defineProperties(bridge, {
+                startBackgroundGuard: { value: () => call("startBackgroundGuard") },
+                stopBackgroundGuard: { value: () => call("stopBackgroundGuard") },
+                isBackgroundGuardRunning: { value: () => call("isBackgroundGuardRunning") },
+                getNetworkAndSimStatus: { value: () => call("getNetworkAndSimStatus") },
+                openSimSettings: { value: () => call("openSimSettings") },
+                __hydralinkApiInstalled: { value: true }
+              });
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
+
+    private fun startGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingGuardReplies += PendingReply(replyProxy, requestId)
+            if (!requestingNotificationPermission) {
+                requestingNotificationPermission = true
+                requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATIONS
+                )
+            }
+            return
+        }
+        launchGuard(replyProxy, requestId)
+    }
+
+    private fun launchGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+        try {
+            HydraLinkGuardService.setEnabled(this, true)
+            val intent = Intent(this, HydraLinkGuardService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+            reply(
+                replyProxy,
+                JSONObject().put("type", "backgroundGuard").put("running", true),
+                requestId
+            )
+        } catch (error: RuntimeException) {
+            HydraLinkGuardService.setEnabled(this, false)
+            replyError(
+                replyProxy,
+                "Unable to start the background guard: ${error.message}",
+                requestId
+            )
+        }
+    }
+
+    private fun stopGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+        HydraLinkGuardService.setEnabled(this, false)
+        stopService(Intent(this, HydraLinkGuardService::class.java))
+        reply(
+            replyProxy,
+            JSONObject().put("type", "backgroundGuard").put("running", false),
+            requestId
+        )
+    }
+
+    private fun getNetworkAndSimStatus(
+        replyProxy: WebMessageReplyProxy,
+        requestId: String?
+    ) {
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            reply(replyProxy, networkAndSimStatus(), requestId)
+            return
+        }
+        pendingSimStatusReplies += PendingReply(replyProxy, requestId)
+        if (!requestingSimPermission) {
+            requestingSimPermission = true
+            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), REQUEST_PHONE_STATE)
+        }
+    }
+
+    private fun networkAndSimStatus(): JSONObject {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+        val connectionType = when {
+            capabilities == null -> "OFFLINE"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+            else -> "OFFLINE"
+        }
+        val internetValidated = capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
+        ) == true
+        val carriers = JSONObject().put("sim1", JSONObject.NULL).put("sim2", JSONObject.NULL)
+        val phonePermissionGranted = checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        var primaryMobileDataDropped =
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true &&
+                !internetValidated
+        if (phonePermissionGranted) {
+            val subscriptionManager = getSystemService(SubscriptionManager::class.java)
+            subscriptionManager.activeSubscriptionInfoList.orEmpty().forEach { subscription ->
+                val slot = when (subscription.simSlotIndex) {
+                    0 -> "sim1"
+                    1 -> "sim2"
+                    else -> null
+                }
+                if (slot != null && carriers.isNull(slot)) {
+                    val telephonyManager = getSystemService(TelephonyManager::class.java)
+                        .createForSubscriptionId(subscription.subscriptionId)
+                    val carrier = telephonyManager.simOperatorName
+                        ?.takeIf(String::isNotBlank)
+                        ?: subscription.carrierName?.toString()?.takeIf(String::isNotBlank)
+                    if (carrier != null) carriers.put(slot, carrier)
+                }
+            }
+            val defaultDataSubscriptionId = SubscriptionManager.getDefaultDataSubscriptionId()
+            if (defaultDataSubscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                connectionType != "WIFI"
+            ) {
+                primaryMobileDataDropped = getSystemService(TelephonyManager::class.java)
+                    .createForSubscriptionId(defaultDataSubscriptionId)
+                    .dataState != TelephonyManager.DATA_CONNECTED
+            }
+        }
+        return JSONObject()
+            .put("type", "networkAndSimStatus")
+            .put("connectionType", connectionType)
+            .put("activeCarriers", carriers)
+            .put("internetValidated", internetValidated)
+            .put("primaryMobileDataDropped", primaryMobileDataDropped)
+            .put("phoneStatePermissionGranted", phonePermissionGranted)
+    }
+
+    private fun openSimSettings(replyProxy: WebMessageReplyProxy, requestId: String?) {
+        val networkOperatorSettings = Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+        try {
+            startActivity(networkOperatorSettings)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+            } catch (error: ActivityNotFoundException) {
+                replyError(replyProxy, "SIM and network settings are unavailable.", requestId)
+                return
+            }
+        }
+        reply(
+            replyProxy,
+            JSONObject().put("type", "simSettings").put("opened", true),
+            requestId
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQUEST_PHONE_STATE -> {
+                requestingSimPermission = false
+                val status = networkAndSimStatus()
+                pendingSimStatusReplies.toList().forEach {
+                    reply(it.proxy, status, it.requestId)
+                }
+                pendingSimStatusReplies.clear()
+            }
+            REQUEST_NOTIFICATIONS -> {
+                requestingNotificationPermission = false
+                val granted = grantResults.firstOrNull() ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                pendingGuardReplies.toList().forEach { pending ->
+                    if (granted) launchGuard(pending.proxy, pending.requestId)
+                    else replyError(
+                        pending.proxy,
+                        "Notification permission is required for the visible guard.",
+                        pending.requestId
+                    )
+                }
+                pendingGuardReplies.clear()
+            }
+        }
+    }
+
+    private fun reply(
+        replyProxy: WebMessageReplyProxy,
+        message: JSONObject,
+        requestId: String? = null
+    ) {
+        val response = JSONObject(message.toString())
+        if (requestId != null) response.put("requestId", requestId)
+        replyProxy.postMessage(response.toString())
+    }
+
+    private fun replyError(
+        replyProxy: WebMessageReplyProxy,
+        message: String,
+        requestId: String? = null
+    ) {
+        reply(
+            replyProxy,
+            JSONObject().put("type", "error").put("message", message),
+            requestId
+        )
+    }
+
+    private data class PendingReply(
+        val proxy: WebMessageReplyProxy,
+        val requestId: String?
+    )
 
     private fun showOfflineScreen(
         message: String = "Check your internet connection, then try again."
@@ -191,6 +469,8 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        const val REQUEST_PHONE_STATE = 1001
+        const val REQUEST_NOTIFICATIONS = 1002
         const val PORTAL_HOST = "hydralink-protocol-portal.vercel.app"
         const val TRUSTED_ORIGIN = "https://hydralink-protocol-portal.vercel.app"
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
