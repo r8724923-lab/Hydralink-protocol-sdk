@@ -1,4 +1,4 @@
-name: Build Android Agent APK
+name: Build Android Agent Release
 
 on:
   release:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: Existing GitHub Release tag to attach the APK to
+        description: Existing GitHub Release tag to attach Android artifacts to
         required: true
         default: v4.2.0
 
@@ -26,22 +26,42 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build release APK
+      - name: Build signed APK and App Bundle
         working-directory: agent-android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          umask 077
           chmod +x gradlew
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            export KEYSTORE_PATH="$RUNNER_TEMP/hydralink-release-signing.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          fi
           ./gradlew assembleRelease
+          ./gradlew bundleRelease
 
-      - name: Name installable APK
+      - name: Name APK and App Bundle
         working-directory: agent-android
         run: |
           set -euo pipefail
           apk="$(find build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          aab="$(find build/outputs/bundle/release -maxdepth 1 -type f -name '*.aab' -print -quit)"
           test -n "$apk"
+          test -n "$aab"
           cp "$apk" "$GITHUB_WORKSPACE/agent-android-release.apk"
+          cp "$aab" "$GITHUB_WORKSPACE/agent-android-release.aab"
 
-      - name: Upload APK to GitHub Release
+      - name: Upload APK and App Bundle to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
-        run: gh release upload "$RELEASE_TAG" "$GITHUB_WORKSPACE/agent-android-release.apk" --clobber
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "$GITHUB_WORKSPACE/agent-android-release.apk" \
+            "$GITHUB_WORKSPACE/agent-android-release.aab" \
+            --clobber
