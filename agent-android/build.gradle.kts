@@ -9,6 +9,14 @@ plugins {
 val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf(String::isNotBlank)
 val keystoreBase64 = System.getenv("KEYSTORE_BASE64")?.takeIf(String::isNotBlank)
 val hasReleaseKeystore = keystorePath != null || keystoreBase64 != null
+val versionCodeProperty = providers.gradleProperty("VERSION_CODE")
+val appVersionCode = versionCodeProperty.orNull?.toIntOrNull()
+    ?: if (versionCodeProperty.isPresent) {
+        error("VERSION_CODE must be a positive integer.")
+    } else {
+        1
+    }
+require(appVersionCode > 0) { "VERSION_CODE must be a positive integer." }
 val releaseKeystoreFile = when {
     keystorePath != null -> File(keystorePath)
     keystoreBase64 != null -> {
@@ -20,6 +28,13 @@ val releaseKeystoreFile = when {
         }
     }
     else -> null
+}
+
+if (!hasReleaseKeystore) {
+    logger.warn(
+        "No release keystore configured; release artifacts will be debug-signed and " +
+            "cannot upgrade an APK signed with a different key."
+    )
 }
 
 android {
@@ -34,8 +49,8 @@ android {
         applicationId = "io.hydralink.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "4.2.0"
+        versionCode = appVersionCode
+        versionName = "1.0.$appVersionCode"
     }
 
     signingConfigs {

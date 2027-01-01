@@ -41,9 +41,11 @@ jobs:
             export KEYSTORE_PATH="$RUNNER_TEMP/hydralink-release-signing.jks"
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
             echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Release keystore secrets are unset; this build will be debug-signed and will not upgrade an APK signed with the release key."
           fi
-          ./gradlew assembleRelease
-          ./gradlew bundleRelease
+          ./gradlew -PVERSION_CODE=${{ github.run_number }} assembleRelease
+          ./gradlew -PVERSION_CODE=${{ github.run_number }} bundleRelease
 
       - name: Name APK and App Bundle
         working-directory: agent-android

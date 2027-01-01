@@ -211,7 +211,6 @@ class HydraLinkGuardService : Service() {
             context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                 .getBoolean(ENABLED_KEY, false)
 
-        fun isGuardActive(context: Context): Boolean =
-            isRunning && isEnabled(context)
+        fun isGuardActive(context: Context): Boolean = isEnabled(context)
     }
 }
