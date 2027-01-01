@@ -7,6 +7,10 @@ android {
     namespace = "io.hydralink.agent"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "io.hydralink.agent"
         minSdk = 26
