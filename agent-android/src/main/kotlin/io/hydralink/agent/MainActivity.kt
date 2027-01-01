@@ -4,12 +4,15 @@ import android.app.Activity
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -37,6 +40,10 @@ class MainActivity : Activity() {
     private val pendingGuardReplies = mutableListOf<PendingReply>()
     private var requestingSimPermission = false
     private var requestingNotificationPermission = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var connectionRetryCount = 0
+    private var retryRunnable: Runnable? = null
+    private var portalLoadFailed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,11 +65,14 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(7, 11, 20))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.mixedContentMode =
+                android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.userAgentString = settings.userAgentString.replace("; wv", "")
             settings.setGeolocationEnabled(false)
 
             webViewClient = object : WebViewClient() {
@@ -80,7 +90,13 @@ class MainActivity : Activity() {
                     request: WebResourceRequest,
                     error: WebResourceError
                 ) {
-                    if (request.isForMainFrame) showOfflineScreen()
+                    if (request.isForMainFrame) {
+                        portalLoadFailed = true
+                        showOfflineScreen()
+                        if (isTransientConnectionError(error)) {
+                            scheduleConnectionRetry(view)
+                        }
+                    }
                 }
 
                 override fun onReceivedHttpError(
@@ -89,6 +105,7 @@ class MainActivity : Activity() {
                     errorResponse: WebResourceResponse
                 ) {
                     if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                        portalLoadFailed = true
                         showOfflineScreen("The HydraLink portal could not be loaded.")
                     }
                 }
@@ -99,11 +116,15 @@ class MainActivity : Activity() {
                     error: android.net.http.SslError
                 ) {
                     handler.cancel()
+                    portalLoadFailed = true
                     showOfflineScreen("A secure connection to the portal could not be established.")
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (isTrustedOrigin(Uri.parse(url))) {
+                    if (isTrustedOrigin(Uri.parse(url)) && !portalLoadFailed) {
+                        retryRunnable?.let(mainHandler::removeCallbacks)
+                        retryRunnable = null
+                        connectionRetryCount = 0
                         installNativeApi(view)
                         showPortal()
                     }
@@ -474,6 +495,24 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun isTransientConnectionError(error: WebResourceError): Boolean =
+        error.errorCode == WebViewClient.ERROR_CONNECT ||
+            error.errorCode == WebViewClient.ERROR_TIMEOUT ||
+            error.description.toString().contains("ERR_CONNECTION_ABORTED")
+
+    private fun scheduleConnectionRetry(view: WebView) {
+        if (connectionRetryCount >= MAX_CONNECTION_RETRIES) return
+        connectionRetryCount++
+        retryRunnable?.let(mainHandler::removeCallbacks)
+        retryRunnable = Runnable {
+            retryRunnable = null
+            if (!isFinishing && !isDestroyed) {
+                portalLoadFailed = false
+                view.loadUrl(PORTAL_URL)
+            }
+        }.also { mainHandler.postDelayed(it, CONNECTION_RETRY_DELAY_MS) }
+    }
+
     private data class PendingReply(
         val proxy: JavaScriptReplyProxy,
         val requestId: String?
@@ -486,7 +525,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(32, 32, 32, 32)
-            setBackgroundColor(Color.rgb(7, 11, 20))
+            setBackgroundColor(Color.rgb(9, 13, 22))
         }
         content.addView(TextView(this).apply {
             text = "HydraLink portal unavailable"
@@ -502,12 +541,18 @@ class MainActivity : Activity() {
             setPadding(0, 16, 0, 24)
         })
         content.addView(Button(this).apply {
-            text = "Retry"
-            setTextColor(Color.rgb(16, 185, 129))
+            text = "Retry Connection"
+            setTextColor(Color.rgb(9, 13, 22))
+            backgroundTintList = ColorStateList.valueOf(Color.rgb(16, 185, 129))
             setOnClickListener {
+                retryRunnable?.let(mainHandler::removeCallbacks)
+                retryRunnable = null
+                connectionRetryCount = 0
                 if (!hasValidatedNetwork()) {
+                    portalLoadFailed = true
                     showOfflineScreen()
                 } else {
+                    portalLoadFailed = false
                     showPortal()
                     webView.loadUrl(PORTAL_URL)
                 }
@@ -547,6 +592,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        retryRunnable?.let(mainHandler::removeCallbacks)
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.destroy()
@@ -561,5 +607,7 @@ class MainActivity : Activity() {
         const val TRUSTED_ORIGIN = "https://hydralink-protocol-portal.vercel.app"
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
         const val NATIVE_BRIDGE_NAME = "HydraLinkNative"
+        const val MAX_CONNECTION_RETRIES = 2
+        const val CONNECTION_RETRY_DELAY_MS = 1_500L
     }
 }
