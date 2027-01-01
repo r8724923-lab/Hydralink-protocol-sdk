@@ -25,7 +25,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.WebMessageCompat
-import androidx.webkit.WebMessageReplyProxy
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -197,7 +197,7 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun startGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+    private fun startGuard(replyProxy: JavaScriptReplyProxy, requestId: String?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -215,7 +215,7 @@ class MainActivity : Activity() {
         launchGuard(replyProxy, requestId)
     }
 
-    private fun launchGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+    private fun launchGuard(replyProxy: JavaScriptReplyProxy, requestId: String?) {
         try {
             HydraLinkGuardService.setEnabled(this, true)
             val intent = Intent(this, HydraLinkGuardService::class.java)
@@ -236,7 +236,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun stopGuard(replyProxy: WebMessageReplyProxy, requestId: String?) {
+    private fun stopGuard(replyProxy: JavaScriptReplyProxy, requestId: String?) {
         HydraLinkGuardService.setEnabled(this, false)
         stopService(Intent(this, HydraLinkGuardService::class.java))
         reply(
@@ -247,7 +247,7 @@ class MainActivity : Activity() {
     }
 
     private fun getNetworkAndSimStatus(
-        replyProxy: WebMessageReplyProxy,
+        replyProxy: JavaScriptReplyProxy,
         requestId: String?
     ) {
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
@@ -316,7 +316,7 @@ class MainActivity : Activity() {
             .put("phoneStatePermissionGranted", phonePermissionGranted)
     }
 
-    private fun openSimSettings(replyProxy: WebMessageReplyProxy, requestId: String?) {
+    private fun openSimSettings(replyProxy: JavaScriptReplyProxy, requestId: String?) {
         val networkOperatorSettings = Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
         try {
             startActivity(networkOperatorSettings)
@@ -368,7 +368,7 @@ class MainActivity : Activity() {
     }
 
     private fun reply(
-        replyProxy: WebMessageReplyProxy,
+        replyProxy: JavaScriptReplyProxy,
         message: JSONObject,
         requestId: String? = null
     ) {
@@ -378,7 +378,7 @@ class MainActivity : Activity() {
     }
 
     private fun replyError(
-        replyProxy: WebMessageReplyProxy,
+        replyProxy: JavaScriptReplyProxy,
         message: String,
         requestId: String? = null
     ) {
@@ -390,7 +390,7 @@ class MainActivity : Activity() {
     }
 
     private data class PendingReply(
-        val proxy: WebMessageReplyProxy,
+        val proxy: JavaScriptReplyProxy,
         val requestId: String?
     )
 
