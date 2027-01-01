@@ -33,6 +33,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private val pendingSimStatusReplies = mutableListOf<PendingReply>()
+    private val pendingTelemetryReplies = mutableListOf<PendingReply>()
     private val pendingGuardReplies = mutableListOf<PendingReply>()
     private var requestingSimPermission = false
     private var requestingNotificationPermission = false
@@ -139,6 +140,13 @@ class MainActivity : Activity() {
                 )
                 "startBackgroundGuard" -> startGuard(replyProxy, requestId)
                 "stopBackgroundGuard" -> stopGuard(replyProxy, requestId)
+                "getLiveTelemetry" -> getLiveTelemetry(replyProxy, requestId)
+                "startTelemetryPush" -> startTelemetryPush(
+                    replyProxy,
+                    request?.optString("endpointUrl").orEmpty(),
+                    request?.optString("authToken").orEmpty(),
+                    requestId
+                )
                 "isBackgroundGuardRunning" -> reply(
                     replyProxy,
                     JSONObject().put("type", "backgroundGuard")
@@ -173,11 +181,11 @@ class MainActivity : Activity() {
                 if (response.type === "error") request.reject(new Error(response.message));
                 else request.resolve(response);
               });
-              const call = method => new Promise((resolve, reject) => {
+              const call = (method, parameters = {}) => new Promise((resolve, reject) => {
                 const requestId = String(++nextRequestId);
                 pending.set(requestId, { resolve, reject });
                 try {
-                  bridge.postMessage(JSON.stringify({ method, requestId }));
+                  bridge.postMessage(JSON.stringify({ method, requestId, ...parameters }));
                 } catch (error) {
                   pending.delete(requestId);
                   reject(error);
@@ -186,6 +194,13 @@ class MainActivity : Activity() {
               Object.defineProperties(bridge, {
                 startBackgroundGuard: { value: () => call("startBackgroundGuard") },
                 stopBackgroundGuard: { value: () => call("stopBackgroundGuard") },
+                getLiveTelemetry: {
+                  value: () => call("getLiveTelemetry").then(result => result.telemetryJson)
+                },
+                startTelemetryPush: {
+                  value: (endpointUrl, authToken) =>
+                    call("startTelemetryPush", { endpointUrl, authToken })
+                },
                 isBackgroundGuardRunning: { value: () => call("isBackgroundGuardRunning") },
                 getNetworkAndSimStatus: { value: () => call("getNetworkAndSimStatus") },
                 openSimSettings: { value: () => call("openSimSettings") },
@@ -257,10 +272,76 @@ class MainActivity : Activity() {
             return
         }
         pendingSimStatusReplies += PendingReply(replyProxy, requestId)
+        requestPhoneStatePermission()
+    }
+
+    private fun requestPhoneStatePermission() {
         if (!requestingSimPermission) {
             requestingSimPermission = true
             requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), REQUEST_PHONE_STATE)
         }
+    }
+
+    private fun getLiveTelemetry(replyProxy: JavaScriptReplyProxy, requestId: String?) {
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            replyWithTelemetry(replyProxy, requestId)
+            return
+        }
+        pendingTelemetryReplies += PendingReply(replyProxy, requestId)
+        requestPhoneStatePermission()
+    }
+
+    private fun startTelemetryPush(
+        replyProxy: JavaScriptReplyProxy,
+        endpointUrl: String,
+        authToken: String,
+        requestId: String?
+    ) {
+        if (!HydraLinkGuardService.isRunning) {
+            replyError(replyProxy, "Start the network guard before enabling telemetry push.", requestId)
+            return
+        }
+        if (!NetworkTelemetry.isValidPushConfiguration(endpointUrl, authToken)) {
+            replyError(
+                replyProxy,
+                "Use an HTTPS telemetry endpoint on the HydraLink portal and a valid auth token.",
+                requestId
+            )
+            return
+        }
+        try {
+            startService(
+                Intent(this, HydraLinkGuardService::class.java)
+                    .setAction(HydraLinkGuardService.ACTION_START_TELEMETRY_PUSH)
+                    .putExtra(HydraLinkGuardService.EXTRA_TELEMETRY_ENDPOINT, endpointUrl)
+                    .putExtra(HydraLinkGuardService.EXTRA_TELEMETRY_AUTH_TOKEN, authToken)
+            )
+            reply(
+                replyProxy,
+                JSONObject().put("type", "telemetryPush").put("enabled", true),
+                requestId
+            )
+        } catch (error: RuntimeException) {
+            replyError(
+                replyProxy,
+                "Unable to configure telemetry push: ${error.message}",
+                requestId
+            )
+        }
+    }
+
+    private fun replyWithTelemetry(replyProxy: JavaScriptReplyProxy, requestId: String?) {
+        val telemetryJson = NetworkTelemetry.snapshot(this, HydraLinkGuardService.isRunning)
+            .toString()
+        reply(
+            replyProxy,
+            JSONObject()
+                .put("type", "liveTelemetry")
+                .put("telemetryJson", telemetryJson),
+            requestId
+        )
     }
 
     private fun networkAndSimStatus(): JSONObject {
@@ -349,6 +430,10 @@ class MainActivity : Activity() {
                     reply(it.proxy, status, it.requestId)
                 }
                 pendingSimStatusReplies.clear()
+                pendingTelemetryReplies.toList().forEach {
+                    replyWithTelemetry(it.proxy, it.requestId)
+                }
+                pendingTelemetryReplies.clear()
             }
             REQUEST_NOTIFICATIONS -> {
                 requestingNotificationPermission = false
