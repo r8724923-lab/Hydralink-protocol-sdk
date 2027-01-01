@@ -17,12 +17,14 @@ import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.view.Gravity
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.JavascriptInterface
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -34,6 +36,7 @@ import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
+    private var oauthPopupWebView: WebView? = null
     private val pendingSimStatusReplies = mutableListOf<PendingReply>()
     private val pendingGuardReplies = mutableListOf<PendingReply>()
     private var requestingSimPermission = false
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
 
         webView = createWebView()
         installNativeBridge()
+        requestMissingRuntimePermissions()
         if (hasValidatedNetwork()) {
             showPortal()
             webView.loadUrl(PORTAL_URL)
@@ -68,12 +72,13 @@ class MainActivity : Activity() {
             settings.databaseEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.setSupportMultipleWindows(false)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
             settings.mixedContentMode =
                 android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.userAgentString = settings.userAgentString.replace("; wv", "")
             settings.setGeolocationEnabled(false)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -126,7 +131,68 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            webChromeClient = createOAuthWebChromeClient()
         }
+
+    private fun createOAuthWebChromeClient() = object : WebChromeClient() {
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: android.os.Message
+        ): Boolean {
+            if (!isUserGesture) return false
+            oauthPopupWebView?.let(::closeOAuthPopup)
+            val popup = WebView(this@MainActivity).apply {
+                setBackgroundColor(Color.rgb(7, 11, 20))
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                settings.setSupportMultipleWindows(true)
+                settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): Boolean = !isWebUrl(request.url)
+                }
+                webChromeClient = createOAuthWebChromeClient()
+            }
+            oauthPopupWebView = popup
+            setContentView(popup)
+            (resultMsg.obj as WebView.WebViewTransport).webView = popup
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) {
+            if (window === oauthPopupWebView) closeOAuthPopup(window)
+        }
+    }
+
+    private fun closeOAuthPopup(popup: WebView) {
+        if (oauthPopupWebView !== popup) return
+        oauthPopupWebView = null
+        popup.stopLoading()
+        popup.destroy()
+        if (!isFinishing && !isDestroyed) showPortal()
+    }
+
+    private fun requestMissingRuntimePermissions() {
+        val permissions = buildList {
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (permissions.isNotEmpty()) {
+            requestPermissions(permissions.toTypedArray(), REQUEST_STARTUP_PERMISSIONS)
+        }
+    }
 
     private fun installNativeBridge() {
         webView.addJavascriptInterface(HydraLinkNativeBridge(), NATIVE_BRIDGE_NAME)
@@ -453,6 +519,7 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
+            REQUEST_STARTUP_PERMISSIONS -> Unit
             REQUEST_PHONE_STATE -> {
                 requestingSimPermission = false
                 val status = networkAndSimStatus()
@@ -594,7 +661,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Use the WebView history when available.")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
+        if (oauthPopupWebView?.canGoBack() == true) {
+            oauthPopupWebView?.goBack()
+        } else if (oauthPopupWebView != null) {
+            oauthPopupWebView?.let(::closeOAuthPopup)
+        } else if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
         } else {
             super.onBackPressed()
@@ -608,12 +679,18 @@ class MainActivity : Activity() {
             webView.stopLoading()
             webView.destroy()
         }
+        oauthPopupWebView?.let {
+            it.stopLoading()
+            it.destroy()
+            oauthPopupWebView = null
+        }
         super.onDestroy()
     }
 
     private companion object {
         const val REQUEST_PHONE_STATE = 1001
         const val REQUEST_NOTIFICATIONS = 1002
+        const val REQUEST_STARTUP_PERMISSIONS = 1003
         const val PORTAL_HOST = "hydralink-protocol-portal.vercel.app"
         const val TRUSTED_ORIGIN = "https://hydralink-protocol-portal.vercel.app"
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
