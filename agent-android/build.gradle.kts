@@ -41,6 +41,10 @@ android {
     namespace = "io.hydralink.agent"
     compileSdk = 35
 
+    val googleWebClientId = System.getenv("GOOGLE_WEB_CLIENT_ID").orEmpty()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
     buildFeatures {
         buildConfig = true
     }
@@ -51,6 +55,7 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = "1.0.$appVersionCode"
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     signingConfigs {
@@ -93,4 +98,7 @@ android {
 dependencies {
     implementation(project(":sdk:android"))
     implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }
