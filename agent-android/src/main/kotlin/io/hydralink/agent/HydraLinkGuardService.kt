@@ -14,13 +14,21 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class HydraLinkGuardService : Service() {
     private val connectivityManager by lazy {
         getSystemService(ConnectivityManager::class.java)
     }
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var telemetryExecutor: ScheduledExecutorService? = null
+    private var telemetryPushExecutor: ScheduledExecutorService? = null
+    private var telemetryPushTask: ScheduledFuture<*>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -28,12 +36,40 @@ class HydraLinkGuardService : Service() {
         createNotificationChannel()
         startInForeground()
         registerNetworkMonitor()
+        NetworkTelemetry.snapshot(this, true)
+        telemetryExecutor = Executors.newSingleThreadScheduledExecutor().also { executor ->
+            executor.scheduleAtFixedRate(
+                { NetworkTelemetry.snapshot(this, isRunning) },
+                TELEMETRY_SAMPLE_INTERVAL_SECONDS,
+                TELEMETRY_SAMPLE_INTERVAL_SECONDS,
+                TimeUnit.SECONDS
+            )
+        }
+        telemetryPushExecutor = Executors.newSingleThreadScheduledExecutor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!isEnabled(this)) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_START_TELEMETRY_PUSH) {
+            val endpoint = intent.getStringExtra(EXTRA_TELEMETRY_ENDPOINT)
+            val authToken = intent.getStringExtra(EXTRA_TELEMETRY_AUTH_TOKEN)
+            if (endpoint == null || authToken == null ||
+                !NetworkTelemetry.configurePush(endpoint, authToken)
+            ) {
+                NetworkTelemetry.clearPushConfiguration()
+                Log.e(TAG, "Rejected invalid telemetry push configuration.")
+                return START_STICKY
+            }
+            telemetryPushTask?.cancel(false)
+            telemetryPushTask = telemetryPushExecutor?.scheduleAtFixedRate(
+                { NetworkTelemetry.postSnapshot(this, isRunning) },
+                TELEMETRY_PUSH_INTERVAL_SECONDS,
+                TELEMETRY_PUSH_INTERVAL_SECONDS,
+                TimeUnit.SECONDS
+            )
         }
         updateNotification()
         return START_STICKY
@@ -45,6 +81,13 @@ class HydraLinkGuardService : Service() {
         networkCallback?.let(connectivityManager::unregisterNetworkCallback)
         networkCallback = null
         isRunning = false
+        telemetryPushTask?.cancel(false)
+        telemetryPushTask = null
+        telemetryExecutor?.shutdownNow()
+        telemetryExecutor = null
+        telemetryPushExecutor?.shutdownNow()
+        telemetryPushExecutor = null
+        NetworkTelemetry.clearPushConfiguration()
         super.onDestroy()
     }
 
@@ -133,11 +176,19 @@ class HydraLinkGuardService : Service() {
     }
 
     companion object {
+        const val ACTION_START_TELEMETRY_PUSH =
+            "io.hydralink.agent.action.START_TELEMETRY_PUSH"
+        const val EXTRA_TELEMETRY_ENDPOINT = "telemetry_endpoint"
+        const val EXTRA_TELEMETRY_AUTH_TOKEN = "telemetry_auth_token"
+
         private const val CHANNEL_ID = "hydralink_network_guard"
         private const val NOTIFICATION_ID = 4201
         private const val SETTINGS_REQUEST = 4202
         private const val PREFERENCES = "hydralink_guard"
         private const val ENABLED_KEY = "enabled"
+        private const val TELEMETRY_SAMPLE_INTERVAL_SECONDS = 2L
+        private const val TELEMETRY_PUSH_INTERVAL_SECONDS = 5L
+        private const val TAG = "HydraLinkGuardService"
 
         @Volatile
         var isRunning: Boolean = false
