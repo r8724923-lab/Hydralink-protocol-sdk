@@ -37,11 +37,11 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private var oauthPopupWebView: WebView? = null
-    private val pendingSimStatusReplies = mutableListOf<PendingReply>()
-    private val pendingGuardReplies = mutableListOf<PendingReply>()
+    private val pendingSimStatusReplies: MutableList<PendingReply> = mutableListOf()
+    private val pendingGuardReplies: MutableList<PendingReply> = mutableListOf()
     private var requestingSimPermission = false
     private var requestingNotificationPermission = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler = Handler(Looper.getMainLooper())
     private var connectionRetryCount = 0
     private var retryRunnable: Runnable? = null
     private var telemetryRunnable: Runnable? = null
@@ -134,7 +134,7 @@ class MainActivity : Activity() {
             webChromeClient = createOAuthWebChromeClient()
         }
 
-    private fun createOAuthWebChromeClient() = object : WebChromeClient() {
+    private fun createOAuthWebChromeClient(): WebChromeClient = object : WebChromeClient() {
         override fun onCreateWindow(
             view: WebView,
             isDialog: Boolean,
@@ -143,7 +143,7 @@ class MainActivity : Activity() {
         ): Boolean {
             if (!isUserGesture) return false
             oauthPopupWebView?.let(::closeOAuthPopup)
-            val popup = WebView(this@MainActivity).apply {
+            val popup: WebView = WebView(this@MainActivity).apply {
                 setBackgroundColor(Color.rgb(7, 11, 20))
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -467,7 +467,7 @@ class MainActivity : Activity() {
 
     private fun startTelemetryUpdates(view: WebView) {
         telemetryRunnable?.let(mainHandler::removeCallbacks)
-        val update = object : Runnable {
+        val update: Runnable = object : Runnable {
             override fun run() {
                 if (isFinishing || isDestroyed || view !== webView || portalLoadFailed) return
                 val telemetry = NetworkTelemetry.snapshot(
