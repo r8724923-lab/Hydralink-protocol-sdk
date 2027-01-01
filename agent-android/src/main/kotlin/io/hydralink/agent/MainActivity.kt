@@ -808,7 +808,7 @@ class MainActivity : Activity() {
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
         const val NATIVE_BRIDGE_NAME = "HydraLinkNative"
         const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
-            "959728263865-pb4g8jgv69feei0kk8rrf2nfuuhc2on3.apps.googleusercontent.com"
+            "869059105301-v3r1jcdn88m243nche2o2s3f5tefeme1.apps.googleusercontent.com"
         const val TAG = "MainActivity"
         const val MAX_CONNECTION_RETRIES = 2
         const val CONNECTION_RETRY_DELAY_MS = 1_500L
