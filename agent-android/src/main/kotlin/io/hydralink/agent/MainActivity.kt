@@ -148,32 +148,38 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setBackgroundGuard(enabled: Boolean): Boolean {
-            if (enabled) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    requestPermissions(
-                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                        REQUEST_NOTIFICATIONS
-                    )
-                }
-                try {
-                    HydraLinkGuardService.setEnabled(this@MainActivity, true)
+            return try {
+                HydraLinkGuardService.setEnabled(this@MainActivity, enabled)
+                if (enabled) {
                     val intent = Intent(this@MainActivity, HydraLinkGuardService::class.java)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         startForegroundService(intent)
                     } else {
                         startService(intent)
                     }
-                } catch (error: RuntimeException) {
-                    HydraLinkGuardService.setEnabled(this@MainActivity, false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        runOnUiThread {
+                            if (!requestingNotificationPermission) {
+                                requestingNotificationPermission = true
+                                requestPermissions(
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    REQUEST_NOTIFICATIONS
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    stopService(Intent(this@MainActivity, HydraLinkGuardService::class.java))
                 }
-            } else {
-                HydraLinkGuardService.setEnabled(this@MainActivity, false)
-                stopService(Intent(this@MainActivity, HydraLinkGuardService::class.java))
+                true
+            } catch (error: RuntimeException) {
+                if (enabled) HydraLinkGuardService.setEnabled(this@MainActivity, false)
+                android.util.Log.e(TAG, "Could not update the background guard state.", error)
+                false
             }
-            return true
         }
 
         @JavascriptInterface
@@ -602,6 +608,7 @@ class MainActivity : Activity() {
         const val TRUSTED_ORIGIN = "https://hydralink-protocol-portal.vercel.app"
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
         const val NATIVE_BRIDGE_NAME = "HydraLinkNative"
+        const val TAG = "MainActivity"
         const val MAX_CONNECTION_RETRIES = 2
         const val CONNECTION_RETRY_DELAY_MS = 1_500L
         const val TELEMETRY_UPDATE_INTERVAL_MS = 2_000L
