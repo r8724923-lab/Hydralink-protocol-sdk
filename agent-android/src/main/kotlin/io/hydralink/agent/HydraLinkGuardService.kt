@@ -32,14 +32,14 @@ class HydraLinkGuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
         createNotificationChannel()
         startInForeground()
+        isRunning = true
         registerNetworkMonitor()
-        NetworkTelemetry.snapshot(this, true)
+        NetworkTelemetry.snapshot(this, isEnabled(this))
         telemetryExecutor = Executors.newSingleThreadScheduledExecutor().also { executor ->
             executor.scheduleAtFixedRate(
-                { NetworkTelemetry.snapshot(this, isRunning) },
+                { NetworkTelemetry.snapshot(this, isEnabled(this)) },
                 TELEMETRY_SAMPLE_INTERVAL_SECONDS,
                 TELEMETRY_SAMPLE_INTERVAL_SECONDS,
                 TimeUnit.SECONDS
@@ -97,7 +97,7 @@ class HydraLinkGuardService : Service() {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
