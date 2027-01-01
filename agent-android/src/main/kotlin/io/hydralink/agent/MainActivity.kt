@@ -23,6 +23,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.JavascriptInterface
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -79,6 +80,7 @@ class MainActivity : Activity() {
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
+                    if (!request.isForMainFrame) return false
                     if (isTrustedOrigin(request.url)) return false
                     showOfflineScreen("Navigation outside the HydraLink portal is blocked.")
                     return true
@@ -125,7 +127,6 @@ class MainActivity : Activity() {
                         telemetryRunnable?.let(mainHandler::removeCallbacks)
                         retryRunnable = null
                         connectionRetryCount = 0
-                        installNativeApi(view)
                         startTelemetryUpdates(view)
                         showPortal()
                     }
@@ -134,106 +135,76 @@ class MainActivity : Activity() {
         }
 
     private fun installNativeBridge() {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-
-        WebViewCompat.addWebMessageListener(
-            webView,
-            NATIVE_BRIDGE_NAME,
-            setOf(TRUSTED_ORIGIN)
-        ) { _, message: WebMessageCompat, sourceOrigin, isMainFrame, replyProxy ->
-            if (!isMainFrame || !isTrustedOrigin(sourceOrigin)) return@addWebMessageListener
-            val data = message.data ?: return@addWebMessageListener
-            val request = if (data.startsWith("{")) {
-                try {
-                    JSONObject(data)
-                } catch (_: org.json.JSONException) {
-                    null
-                }
-            } else {
-                null
-            }
-            val method = request?.optString("method")?.takeIf(String::isNotBlank) ?: data
-            val requestId = request?.optString("requestId")?.takeIf(String::isNotBlank)
-            when (method) {
-                "getAppVersion" -> reply(
-                    replyProxy,
-                    JSONObject().put("type", "appVersion").put("version", BuildConfig.VERSION_NAME),
-                    requestId
-                )
-                "startBackgroundGuard" -> startGuard(replyProxy, requestId)
-                "stopBackgroundGuard" -> stopGuard(replyProxy, requestId)
-                "getLiveTelemetry" -> getLiveTelemetry(replyProxy, requestId)
-                "startTelemetryPush" -> startTelemetryPush(
-                    replyProxy,
-                    request?.optString("endpointUrl").orEmpty(),
-                    request?.optString("authToken").orEmpty(),
-                    requestId
-                )
-                "isBackgroundGuardRunning" -> reply(
-                    replyProxy,
-                    JSONObject().put("type", "backgroundGuard")
-                        .put("running", HydraLinkGuardService.isEnabled(this)),
-                    requestId
-                )
-                "getNetworkAndSimStatus" -> getNetworkAndSimStatus(replyProxy, requestId)
-                "openSimSettings" -> openSimSettings(replyProxy, requestId)
-                else -> replyError(replyProxy, "Unknown HydraLink native method.", requestId)
-            }
-        }
+        webView.addJavascriptInterface(HydraLinkNativeBridge(), NATIVE_BRIDGE_NAME)
     }
 
-    private fun installNativeApi(view: WebView) {
-        view.evaluateJavascript(
-            """
-            (() => {
-              const bridge = window.HydraLinkNative;
-              if (!bridge || bridge.__hydralinkApiInstalled) return;
-              const pending = new Map();
-              let nextRequestId = 0;
-              bridge.addEventListener("message", event => {
-                let response;
-                try {
-                  response = JSON.parse(event.data);
-                } catch (_) {
-                  return;
+    inner class HydraLinkNativeBridge {
+        @JavascriptInterface
+        fun getDeviceTelemetry(): String =
+            NetworkTelemetry.snapshot(
+                this@MainActivity,
+                HydraLinkGuardService.isGuardActive(this@MainActivity)
+            ).toString()
+
+        @JavascriptInterface
+        fun setBackgroundGuard(enabled: Boolean): Boolean {
+            if (enabled) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQUEST_NOTIFICATIONS
+                    )
                 }
-                const request = pending.get(response.requestId);
-                if (!request) return;
-                pending.delete(response.requestId);
-                if (response.type === "error") request.reject(new Error(response.message));
-                else request.resolve(response);
-              });
-              const call = (method, parameters = {}) => new Promise((resolve, reject) => {
-                const requestId = String(++nextRequestId);
-                pending.set(requestId, { resolve, reject });
                 try {
-                  bridge.postMessage(JSON.stringify({ method, requestId, ...parameters }));
-                } catch (error) {
-                  pending.delete(requestId);
-                  reject(error);
+                    HydraLinkGuardService.setEnabled(this@MainActivity, true)
+                    val intent = Intent(this@MainActivity, HydraLinkGuardService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+                } catch (error: RuntimeException) {
+                    HydraLinkGuardService.setEnabled(this@MainActivity, false)
                 }
-              });
-              Object.defineProperties(bridge, {
-                startBackgroundGuard: { value: () => call("startBackgroundGuard") },
-                stopBackgroundGuard: { value: () => call("stopBackgroundGuard") },
-                getLiveTelemetry: {
-                  value: () => call("getLiveTelemetry").then(result => result.telemetryJson)
-                },
-                startTelemetryPush: {
-                  value: (endpointUrl, authToken) =>
-                    call("startTelemetryPush", { endpointUrl, authToken })
-                },
-                isBackgroundGuardRunning: { value: () => call("isBackgroundGuardRunning") },
-                getNetworkAndSimStatus: { value: () => call("getNetworkAndSimStatus") },
-                openSimSettings: { value: () => call("openSimSettings") },
-                __hydralinkApiInstalled: { value: true }
-              });
-              window.HydraLinkAgent = bridge;
-              window.AndroidBridge = bridge;
-            })();
-            """.trimIndent(),
-            null
-        )
+            } else {
+                HydraLinkGuardService.setEnabled(this@MainActivity, false)
+                stopService(Intent(this@MainActivity, HydraLinkGuardService::class.java))
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun startBackgroundGuard(): Boolean = setBackgroundGuard(true)
+
+        @JavascriptInterface
+        fun stopBackgroundGuard(): Boolean = setBackgroundGuard(false)
+
+        @JavascriptInterface
+        fun openSimSettings() {
+            val intent = try {
+                Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            } catch (_: RuntimeException) {
+                Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    // The settings app is unavailable.
+                }
+            }
+        }
     }
 
     private fun startGuard(replyProxy: JavaScriptReplyProxy, requestId: String?) {
@@ -352,7 +323,7 @@ class MainActivity : Activity() {
     private fun replyWithTelemetry(replyProxy: JavaScriptReplyProxy, requestId: String?) {
         val telemetryJson = NetworkTelemetry.snapshot(
             this,
-            HydraLinkGuardService.isEnabled(this)
+            HydraLinkGuardService.isGuardActive(this)
         ).toString()
         reply(
             replyProxy,
@@ -423,7 +394,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed || view !== webView || portalLoadFailed) return
                 val telemetry = NetworkTelemetry.snapshot(
                     this@MainActivity,
-                    HydraLinkGuardService.isEnabled(this@MainActivity)
+                    HydraLinkGuardService.isGuardActive(this@MainActivity)
                 )
                 view.evaluateJavascript(
                     """
@@ -431,7 +402,7 @@ class MainActivity : Activity() {
                       const detail = JSON.parse(${JSONObject.quote(telemetry.toString())});
                       window.dispatchEvent(new CustomEvent("hydralink:telemetry", { detail }));
                       window.dispatchEvent(new CustomEvent("hydralink:guard-status", {
-                        detail: { active: detail.isGuardRunning }
+                        detail: { active: detail.guardActive }
                       }));
                     })();
                     """.trimIndent(),
@@ -600,7 +571,8 @@ class MainActivity : Activity() {
 
     private fun isTrustedOrigin(uri: Uri): Boolean =
         uri.scheme == "https" &&
-            uri.host.equals(PORTAL_HOST, ignoreCase = true) &&
+            (uri.host.equals(PORTAL_HOST, ignoreCase = true) ||
+                uri.host?.endsWith(".vercel.app", ignoreCase = true) == true) &&
             (uri.port == -1 || uri.port == 443) &&
             uri.userInfo == null
 

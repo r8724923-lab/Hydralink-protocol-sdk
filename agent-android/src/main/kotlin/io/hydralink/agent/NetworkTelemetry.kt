@@ -52,36 +52,26 @@ internal object NetworkTelemetry {
         val capabilities = connectivityManager.getNetworkCapabilities(
             connectivityManager.activeNetwork
         )
-        val activeTransport = when {
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "WIFI"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ->
-                "CELLULAR"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ->
-                "ETHERNET"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "VPN"
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true ->
-                "OTHER"
-            else -> "NONE"
+        val activeNetwork = connectivityManager.activeNetwork
+        val online = activeNetwork != null &&
+            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val transport = when {
+            !online -> "Offline"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
+            else -> "Offline"
         }
-        val internetValidated = capabilities?.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_VALIDATED
-        ) == true
         val carriers = activeCarriers(context)
 
         return JSONObject()
-            .put("rxMbps", rxMbps)
-            .put("txMbps", txMbps)
-            .put("combinedMbps", rxMbps + txMbps)
-            .put("activeTransport", activeTransport)
-            .put("connectionType", if (activeTransport == "NONE") "OFFLINE" else activeTransport)
-            .put("isOnline", internetValidated)
-            .put("internetValidated", internetValidated)
+            .put("online", online)
+            .put("transport", transport)
             .put("sim1Carrier", carriers.first ?: JSONObject.NULL)
             .put("sim2Carrier", carriers.second ?: JSONObject.NULL)
-            .put("downstreamBandwidthKbps", capabilities?.linkDownstreamBandwidthKbps ?: 0)
-            .put("upstreamBandwidthKbps", capabilities?.linkUpstreamBandwidthKbps ?: 0)
-            .put("isGuardRunning", isGuardRunning)
-            .put("timestamp", System.currentTimeMillis())
+            .put("rxMbps", rxMbps)
+            .put("txMbps", txMbps)
+            .put("latencyMs", JSONObject.NULL)
+            .put("guardActive", isGuardRunning)
     }
 
     fun isAllowedEndpoint(endpoint: String): Boolean {

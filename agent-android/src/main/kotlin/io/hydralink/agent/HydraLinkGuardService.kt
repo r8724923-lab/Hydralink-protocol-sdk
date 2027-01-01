@@ -36,10 +36,10 @@ class HydraLinkGuardService : Service() {
         startInForeground()
         isRunning = true
         registerNetworkMonitor()
-        NetworkTelemetry.snapshot(this, isEnabled(this))
+        NetworkTelemetry.snapshot(this, isGuardActive(this))
         telemetryExecutor = Executors.newSingleThreadScheduledExecutor().also { executor ->
             executor.scheduleAtFixedRate(
-                { NetworkTelemetry.snapshot(this, isEnabled(this)) },
+                { NetworkTelemetry.snapshot(this, isGuardActive(this)) },
                 TELEMETRY_SAMPLE_INTERVAL_SECONDS,
                 TELEMETRY_SAMPLE_INTERVAL_SECONDS,
                 TimeUnit.SECONDS
@@ -49,10 +49,14 @@ class HydraLinkGuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createNotificationChannel()
+        startInForeground()
         if (!isEnabled(this)) {
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
+        isRunning = true
         if (intent?.action == ACTION_START_TELEMETRY_PUSH) {
             val endpoint = intent.getStringExtra(EXTRA_TELEMETRY_ENDPOINT)
             val authToken = intent.getStringExtra(EXTRA_TELEMETRY_AUTH_TOKEN)
@@ -81,6 +85,7 @@ class HydraLinkGuardService : Service() {
         networkCallback?.let(connectivityManager::unregisterNetworkCallback)
         networkCallback = null
         isRunning = false
+        setEnabled(this, false)
         telemetryPushTask?.cancel(false)
         telemetryPushTask = null
         telemetryExecutor?.shutdownNow()
@@ -205,5 +210,8 @@ class HydraLinkGuardService : Service() {
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                 .getBoolean(ENABLED_KEY, false)
+
+        fun isGuardActive(context: Context): Boolean =
+            isRunning && isEnabled(context)
     }
 }
