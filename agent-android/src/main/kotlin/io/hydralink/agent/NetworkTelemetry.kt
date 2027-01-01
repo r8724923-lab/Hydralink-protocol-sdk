@@ -31,6 +31,15 @@ internal object NetworkTelemetry {
     private var pushConfiguration: PushConfiguration? = null
 
     @Synchronized
+    fun initializeTrafficBaseline() {
+        previousSampleTime = SystemClock.elapsedRealtime()
+        previousRxBytes = TrafficStats.getTotalRxBytes()
+        previousTxBytes = TrafficStats.getTotalTxBytes()
+        rxMbps = 0.0
+        txMbps = 0.0
+    }
+
+    @Synchronized
     fun snapshot(context: Context, isGuardRunning: Boolean): JSONObject {
         val nowElapsed = SystemClock.elapsedRealtime()
         val rxBytes = TrafficStats.getTotalRxBytes()
@@ -52,13 +61,18 @@ internal object NetworkTelemetry {
         val capabilities = connectivityManager.getNetworkCapabilities(
             connectivityManager.activeNetwork
         )
-        val activeNetwork = connectivityManager.activeNetwork
-        val online = activeNetwork != null &&
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val online = capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET
+        ) == true && (
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            )
         val transport = when {
             !online -> "Offline"
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
             else -> "Offline"
         }
         val carriers = activeCarriers(context)
@@ -144,20 +158,32 @@ internal object NetworkTelemetry {
         }
         return try {
             val carriers = arrayOfNulls<String>(2)
-            val subscriptions = context.getSystemService(SubscriptionManager::class.java)
-                .activeSubscriptionInfoList.orEmpty()
+            val subscriptionManager = SubscriptionManager.from(context)
+            val subscriptions = subscriptionManager.activeSubscriptionInfoList.orEmpty()
             subscriptions.forEach { subscription ->
                 val slot = subscription.simSlotIndex
                 if (slot in carriers.indices && carriers[slot] == null) {
-                    val telephonyManager = context.getSystemService(
-                        android.telephony.TelephonyManager::class.java
-                    ).createForSubscriptionId(subscription.subscriptionId)
-                    carriers[slot] = telephonyManager.simOperatorName
+                    carriers[slot] = subscription.displayName?.toString()
                         ?.takeIf(String::isNotBlank)
                         ?: subscription.carrierName?.toString()
                             ?.takeIf(String::isNotBlank)
-                        ?: subscription.displayName?.toString()
-                        ?.takeIf(String::isNotBlank)
+                }
+            }
+            if (subscriptions.size <= 1) {
+                val telephonyManager = context.getSystemService(
+                    android.telephony.TelephonyManager::class.java
+                )
+                carriers.indices.forEach { slot ->
+                    if (carriers[slot] == null) {
+                        val subscription = subscriptionManager
+                            .getActiveSubscriptionInfoForSimSlotIndex(slot)
+                            ?: subscriptions.firstOrNull { it.simSlotIndex == slot }
+                        carriers[slot] = subscription?.let {
+                            telephonyManager.createForSubscriptionId(it.subscriptionId)
+                                .networkOperatorName
+                                ?.takeIf(String::isNotBlank)
+                        }
+                    }
                 }
             }
             carriers[0] to carriers[1]

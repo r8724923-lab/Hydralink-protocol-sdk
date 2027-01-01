@@ -36,7 +36,7 @@ class HydraLinkGuardService : Service() {
         startInForeground()
         isRunning = true
         registerNetworkMonitor()
-        NetworkTelemetry.snapshot(this, isGuardActive(this))
+        NetworkTelemetry.initializeTrafficBaseline()
         telemetryExecutor = Executors.newSingleThreadScheduledExecutor().also { executor ->
             executor.scheduleAtFixedRate(
                 { NetworkTelemetry.snapshot(this, isGuardActive(this)) },
