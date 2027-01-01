@@ -28,6 +28,14 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
@@ -261,6 +269,16 @@ class MainActivity : Activity() {
         fun stopBackgroundGuard(): Boolean = setBackgroundGuard(false)
 
         @JavascriptInterface
+        fun signInWithGoogle(webClientId: String?) {
+            startGoogleSignIn(webClientId)
+        }
+
+        @JavascriptInterface
+        fun signInWithGoogle() {
+            startGoogleSignIn(null)
+        }
+
+        @JavascriptInterface
         fun openSimSettings() {
             val intent = try {
                 Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
@@ -282,6 +300,100 @@ class MainActivity : Activity() {
                     // The settings app is unavailable.
                 }
             }
+        }
+    }
+
+    private fun startGoogleSignIn(webClientId: String?) {
+        val clientId = webClientId?.takeIf(String::isNotBlank)
+            ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.takeIf(String::isNotBlank)
+            ?: DEFAULT_GOOGLE_WEB_CLIENT_ID
+        runOnUiThread {
+            try {
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(
+                        GetGoogleIdOption.Builder()
+                            .setFilterByAuthorizedAccounts(false)
+                            .setServerClientId(clientId)
+                            .build()
+                    )
+                    .build()
+                CredentialManager.create(this).getCredentialAsync(
+                    this,
+                    request,
+                    null,
+                    java.util.concurrent.Executor { command -> mainHandler.post(command) },
+                    object : CredentialManagerCallback<
+                        GetCredentialResponse,
+                        GetCredentialException
+                    > {
+                        override fun onResult(result: GetCredentialResponse) {
+                            try {
+                                val credential = result.credential
+                                if (credential !is CustomCredential ||
+                                    credential.type !=
+                                    GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                ) {
+                                    throw IllegalStateException(
+                                        "Google sign-in returned an unsupported credential."
+                                    )
+                                }
+                                val idToken = GoogleIdTokenCredential
+                                    .createFrom(credential.data)
+                                    .idToken
+                                dispatchGoogleIdToken(idToken)
+                            } catch (error: Exception) {
+                                dispatchGoogleAuthError(
+                                    error.message ?: "Google sign-in failed."
+                                )
+                            }
+                        }
+
+                        override fun onError(e: GetCredentialException) {
+                            dispatchGoogleAuthError(
+                                e.message ?: "Google sign-in was cancelled or failed."
+                            )
+                        }
+                    }
+                )
+            } catch (error: Exception) {
+                dispatchGoogleAuthError(error.message ?: "Google sign-in failed.")
+            }
+        }
+    }
+
+    private fun dispatchGoogleIdToken(idToken: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            showPortal()
+            val token = JSONObject.quote(idToken)
+            webView.evaluateJavascript(
+                """
+                (() => {
+                  const idToken = $token;
+                  window.dispatchEvent(new CustomEvent("hydralink:google-id-token", {
+                    detail: { idToken }
+                  }));
+                  window.onHydraLinkGoogleToken?.(idToken);
+                })();
+                """.trimIndent(),
+                null
+            )
+        }
+    }
+
+    private fun dispatchGoogleAuthError(message: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            showPortal()
+            val errorMessage = JSONObject.quote(message)
+            webView.evaluateJavascript(
+                """
+                window.dispatchEvent(new CustomEvent("hydralink:google-auth-error", {
+                  detail: { message: $errorMessage }
+                }));
+                """.trimIndent(),
+                null
+            )
         }
     }
 
@@ -695,6 +807,8 @@ class MainActivity : Activity() {
         const val TRUSTED_ORIGIN = "https://hydralink-protocol-portal.vercel.app"
         const val PORTAL_URL = "$TRUSTED_ORIGIN/partner"
         const val NATIVE_BRIDGE_NAME = "HydraLinkNative"
+        const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
+            "959728263865-pb4g8jgv69feei0kk8rrf2nfuuhc2on3.apps.googleusercontent.com"
         const val TAG = "MainActivity"
         const val MAX_CONNECTION_RETRIES = 2
         const val CONNECTION_RETRY_DELAY_MS = 1_500L
