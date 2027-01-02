@@ -28,6 +28,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.annotation.Keep
 import androidx.credentials.CredentialManager
 import androidx.credentials.CredentialManagerCallback
 import androidx.credentials.CustomCredential
@@ -220,7 +221,9 @@ class MainActivity : Activity() {
         }
     }
 
+    @Keep
     inner class HydraLinkNativeBridge {
+        @Keep
         @JavascriptInterface
         fun getDeviceTelemetry(): String =
             NetworkTelemetry.snapshot(
@@ -228,6 +231,7 @@ class MainActivity : Activity() {
                 HydraLinkGuardService.isGuardActive(this@MainActivity)
             ).toString()
 
+        @Keep
         @JavascriptInterface
         fun setBackgroundGuard(enabled: Boolean): Boolean {
             return try {
@@ -264,22 +268,27 @@ class MainActivity : Activity() {
             }
         }
 
+        @Keep
         @JavascriptInterface
         fun startBackgroundGuard(): Boolean = setBackgroundGuard(true)
 
+        @Keep
         @JavascriptInterface
         fun stopBackgroundGuard(): Boolean = setBackgroundGuard(false)
 
+        @Keep
         @JavascriptInterface
         fun signInWithGoogle(webClientId: String?) {
             startGoogleSignIn(webClientId)
         }
 
+        @Keep
         @JavascriptInterface
         fun signInWithGoogle() {
             startGoogleSignIn(null)
         }
 
+        @Keep
         @JavascriptInterface
         fun openSimSettings() {
             val intent = try {

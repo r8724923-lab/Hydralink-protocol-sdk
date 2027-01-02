@@ -9,7 +9,9 @@ import android.net.TrafficStats
 import android.net.Uri
 import android.os.SystemClock
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -58,21 +60,29 @@ internal object NetworkTelemetry {
         }
 
         val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
-        val capabilities = connectivityManager.getNetworkCapabilities(
-            connectivityManager.activeNetwork
-        )
-        val transport = when {
-            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
+        val activeNetwork = connectivityManager.activeNetwork
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
+        val cellularActive = capabilities?.hasTransport(
+            NetworkCapabilities.TRANSPORT_CELLULAR
+        ) == true
+        val isOnline = capabilities != null &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
+                cellularActive ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            )
+        val transportName = when {
+            !isOnline -> "Offline"
+            cellularActive -> "Cellular"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
             else -> "Offline"
         }
-        val online = transport != "Offline"
-        val carriers = activeCarriers(context)
+        val carriers = activeCarriers(context, cellularActive)
 
         return JSONObject()
-            .put("online", online)
-            .put("transport", transport)
+            .put("online", isOnline)
+            .put("transport", transportName)
             .put("sim1Carrier", carriers.first ?: JSONObject.NULL)
             .put("sim2Carrier", carriers.second ?: JSONObject.NULL)
             .put("rxMbps", rxMbps)
@@ -143,30 +153,46 @@ internal object NetworkTelemetry {
             ((currentBytes - previousBytes) * 8.0) / elapsedSeconds / 1_000_000.0
         }
 
-    fun activeCarriers(context: Context): Pair<String?, String?> {
-        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) !=
-            PackageManager.PERMISSION_GRANTED
+    fun activeCarriers(
+        context: Context,
+        cellularActive: Boolean = false
+    ): Pair<String?, String?> {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_PHONE_STATE
+            ) != PackageManager.PERMISSION_GRANTED
         ) {
             return null to null
         }
         return try {
             val carriers = arrayOfNulls<String>(2)
-            val subscriptionManager = SubscriptionManager.from(context)
-            val subscriptions = subscriptionManager.activeSubscriptionInfoList.orEmpty()
+            val subscriptionManager = context.getSystemService(
+                Context.TELEPHONY_SUBSCRIPTION_SERVICE
+            ) as? SubscriptionManager
+            val subscriptions = subscriptionManager?.activeSubscriptionInfoList.orEmpty()
             val telephonyManager = context.getSystemService(
-                android.telephony.TelephonyManager::class.java
-            )
+                Context.TELEPHONY_SERVICE
+            ) as? TelephonyManager
             subscriptions.forEach { subscription ->
                 val slot = subscription.simSlotIndex
                 if (slot in carriers.indices && carriers[slot] == null) {
                     carriers[slot] = subscription.displayName?.toString()
-                        ?.takeIf(String::isNotBlank)
+                        ?.trim()
+                        ?.takeIf(String::isNotEmpty)
                         ?: subscription.carrierName?.toString()
-                            ?.takeIf(String::isNotBlank)
-                        ?: telephonyManager.createForSubscriptionId(subscription.subscriptionId)
-                            .networkOperatorName
-                            ?.takeIf(String::isNotBlank)
+                            ?.trim()
+                            ?.takeIf(String::isNotEmpty)
+                        ?: telephonyManager
+                            ?.createForSubscriptionId(subscription.subscriptionId)
+                            ?.networkOperatorName
+                            ?.trim()
+                            ?.takeIf(String::isNotEmpty)
                 }
+            }
+            if (cellularActive && carriers[0] == null) {
+                carriers[0] = telephonyManager?.networkOperatorName
+                    ?.trim()
+                    ?.takeIf(String::isNotEmpty)
             }
             carriers[0] to carriers[1]
         } catch (error: SecurityException) {
