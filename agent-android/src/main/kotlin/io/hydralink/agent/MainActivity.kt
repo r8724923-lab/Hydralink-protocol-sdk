@@ -34,6 +34,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import androidx.webkit.WebMessageCompat
@@ -307,55 +309,71 @@ class MainActivity : Activity() {
         val clientId = webClientId?.takeIf(String::isNotBlank)
             ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.takeIf(String::isNotBlank)
             ?: DEFAULT_GOOGLE_WEB_CLIENT_ID
-        runOnUiThread {
-            try {
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(
-                        GetGoogleIdOption.Builder()
-                            .setFilterByAuthorizedAccounts(false)
-                            .setServerClientId(clientId)
-                            .build()
-                    )
-                    .build()
-                CredentialManager.create(this).getCredentialAsync(
-                    this,
-                    request,
-                    null,
-                    java.util.concurrent.Executor { command -> mainHandler.post(command) },
-                    object : CredentialManagerCallback<
-                        GetCredentialResponse,
-                        GetCredentialException
-                    > {
-                        override fun onResult(result: GetCredentialResponse) {
-                            try {
-                                val credential = result.credential
-                                if (credential !is CustomCredential ||
-                                    credential.type !=
-                                    GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                                ) {
-                                    throw IllegalStateException(
-                                        "Google sign-in returned an unsupported credential."
-                                    )
-                                }
-                                val idToken = GoogleIdTokenCredential
-                                    .createFrom(credential.data)
-                                    .idToken
-                                dispatchGoogleIdToken(idToken)
-                            } catch (error: Exception) {
-                                dispatchGoogleAuthError(
-                                    error.message ?: "Google sign-in failed."
+        runOnUiThread { requestGoogleCredential(clientId, useAccountPicker = false) }
+    }
+
+    private fun requestGoogleCredential(clientId: String, useAccountPicker: Boolean) {
+        try {
+            val requestBuilder = GetCredentialRequest.Builder()
+            if (useAccountPicker) {
+                requestBuilder.addCredentialOption(
+                    GetSignInWithGoogleOption.Builder(clientId).build()
+                )
+            } else {
+                requestBuilder.addCredentialOption(
+                    GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setAutoSelectEnabled(false)
+                        .setServerClientId(clientId)
+                        .build()
+                )
+            }
+            CredentialManager.create(this).getCredentialAsync(
+                this,
+                requestBuilder.build(),
+                null,
+                java.util.concurrent.Executor { command -> mainHandler.post(command) },
+                object : CredentialManagerCallback<
+                    GetCredentialResponse,
+                    GetCredentialException
+                > {
+                    override fun onResult(result: GetCredentialResponse) {
+                        try {
+                            val credential = result.credential
+                            if (credential !is CustomCredential ||
+                                credential.type !=
+                                GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                            ) {
+                                throw IllegalStateException(
+                                    "Google sign-in returned an unsupported credential."
                                 )
                             }
+                            val idToken = GoogleIdTokenCredential
+                                .createFrom(credential.data)
+                                .idToken
+                            dispatchGoogleIdToken(idToken)
+                        } catch (error: Exception) {
+                            dispatchGoogleAuthError(
+                                error.message ?: "Google sign-in failed."
+                            )
                         }
+                    }
 
-                        override fun onError(e: GetCredentialException) {
+                    override fun onError(e: GetCredentialException) {
+                        if (!useAccountPicker && e is NoCredentialException) {
+                            requestGoogleCredential(clientId, useAccountPicker = true)
+                        } else {
                             dispatchGoogleAuthError(
                                 e.message ?: "Google sign-in was cancelled or failed."
                             )
                         }
                     }
-                )
-            } catch (error: Exception) {
+                }
+            )
+        } catch (error: Exception) {
+            if (!useAccountPicker && error is NoCredentialException) {
+                requestGoogleCredential(clientId, useAccountPicker = true)
+            } else {
                 dispatchGoogleAuthError(error.message ?: "Google sign-in failed.")
             }
         }
