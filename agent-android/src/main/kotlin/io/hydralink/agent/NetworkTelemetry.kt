@@ -61,20 +61,13 @@ internal object NetworkTelemetry {
         val capabilities = connectivityManager.getNetworkCapabilities(
             connectivityManager.activeNetwork
         )
-        val online = capabilities?.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_INTERNET
-        ) == true && (
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            )
         val transport = when {
-            !online -> "Offline"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
             capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
             else -> "Offline"
         }
+        val online = transport != "Offline"
         val carriers = activeCarriers(context)
 
         return JSONObject()
@@ -160,6 +153,9 @@ internal object NetworkTelemetry {
             val carriers = arrayOfNulls<String>(2)
             val subscriptionManager = SubscriptionManager.from(context)
             val subscriptions = subscriptionManager.activeSubscriptionInfoList.orEmpty()
+            val telephonyManager = context.getSystemService(
+                android.telephony.TelephonyManager::class.java
+            )
             subscriptions.forEach { subscription ->
                 val slot = subscription.simSlotIndex
                 if (slot in carriers.indices && carriers[slot] == null) {
@@ -167,23 +163,9 @@ internal object NetworkTelemetry {
                         ?.takeIf(String::isNotBlank)
                         ?: subscription.carrierName?.toString()
                             ?.takeIf(String::isNotBlank)
-                }
-            }
-            if (subscriptions.size <= 1) {
-                val telephonyManager = context.getSystemService(
-                    android.telephony.TelephonyManager::class.java
-                )
-                carriers.indices.forEach { slot ->
-                    if (carriers[slot] == null) {
-                        val subscription = subscriptionManager
-                            .getActiveSubscriptionInfoForSimSlotIndex(slot)
-                            ?: subscriptions.firstOrNull { it.simSlotIndex == slot }
-                        carriers[slot] = subscription?.let {
-                            telephonyManager.createForSubscriptionId(it.subscriptionId)
-                                .networkOperatorName
-                                ?.takeIf(String::isNotBlank)
-                        }
-                    }
+                        ?: telephonyManager.createForSubscriptionId(subscription.subscriptionId)
+                            .networkOperatorName
+                            ?.takeIf(String::isNotBlank)
                 }
             }
             carriers[0] to carriers[1]
